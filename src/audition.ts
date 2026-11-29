@@ -49,6 +49,8 @@ export interface Entry {
   id: string; // sessionId
   name: string;
   total: number;
+  speed?: number; // tie-break 1: share of the cook clock left when served (0..1)
+  technique?: number; // tie-break 2: the technique category
 }
 
 export interface Verdict {
@@ -61,15 +63,20 @@ export interface Verdict {
 }
 
 // Top half of the REAL players passes (NPC contestants always rank below every real player) and
-// must also clear PASS_MIN so an empty plate never passes in a quiet lobby.
+// must also clear PASS_MIN so an empty plate never passes in a quiet lobby. Ties are broken by
+// speed, then technique.
+export const rankOrder = (a: Entry, b: Entry) => b.total - a.total || (b.speed ?? 0) - (a.speed ?? 0) || (b.technique ?? 0) - (a.technique ?? 0);
 export function verdicts(real: Entry[]): Map<string, Verdict> {
-  const sorted = real.slice().sort((a, b) => b.total - a.total);
+  const sorted = real.slice().sort(rankOrder);
   const passCount = Math.ceil(sorted.length / 2);
   const out = new Map<string, Verdict>();
   sorted.forEach((e, i) => {
     const pass = i < passCount && e.total >= PASS_MIN;
-    const closeCall = !pass && e.total >= PASS_MIN - 0.08;
-    const payout = pass ? 100 + Math.round(e.total * 120) : 15 + Math.round(e.total * 45) + (closeCall ? 25 : 0);
+    // "Close call!": the first spot under the cut (5th of 8).
+    const closeCall = !pass && i === passCount;
+    // Placement payout: a better placement pays more (10 Wins per chef beaten), on top of the score pay.
+    const placement = (sorted.length - 1 - i) * 10;
+    const payout = (pass ? 100 + Math.round(e.total * 120) : 15 + Math.round(e.total * 45) + (closeCall ? 25 : 0)) + placement;
     out.set(e.id, { rank: i + 1, of: sorted.length, passCount, pass, closeCall, payout });
   });
   return out;
@@ -87,7 +94,7 @@ export interface BoardRow {
 export function board(real: Entry[], npcNames: string[], rnd: () => number = Math.random): BoardRow[] {
   const rows: BoardRow[] = real
     .slice()
-    .sort((a, b) => b.total - a.total)
+    .sort(rankOrder)
     .map((e) => ({ name: e.name, score: e.total, id: e.id }));
   const floor = rows.length ? rows[rows.length - 1].score : 0.5;
   const npc = npcNames
