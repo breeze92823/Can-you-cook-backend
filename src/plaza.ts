@@ -37,7 +37,7 @@ export function validChallenge(id: unknown, value: unknown): boolean {
 }
 
 // Cosmetic fun buttons relayed to everyone (they never change scores, timers or places).
-export const FX_KINDS: readonly string[] = ["kill", "scare", "emoji", "tomato", "chaos", "shuffle", "cheer", "throw"];
+export const FX_KINDS: readonly string[] = ["scare", "emoji", "tomato", "chaos", "shuffle", "cheer", "throw"];
 export const FX_EMOJI = /^[\p{Extended_Pictographic}‍️]{1,8}$/u;
 
 // The front of the line has this long (s) to finish registering before the line moves on without them.

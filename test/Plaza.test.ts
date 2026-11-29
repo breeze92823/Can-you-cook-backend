@@ -113,13 +113,13 @@ describe("plaza room", () => {
     b.onMessage("fx", (m: any) => gotB.push(m));
     b.onMessage("boards", (m: any) => (boards = m));
     b.send("load");
-    a.send("fx", { kind: "kill" });
-    a.send("fx", { kind: "scare" }); // too soon: dropped
+    a.send("fx", { kind: "scare" });
+    a.send("fx", { kind: "cheer" }); // too soon: dropped
     a.send("fx", { kind: "hack" });
     await sleep(350);
     a.send("fx", { kind: "emoji", e: "🍳" });
     await until(() => gotB.length === 2);
-    assert.deepStrictEqual(gotB.map((m) => m.kind), ["kill", "emoji"]);
+    assert.deepStrictEqual(gotB.map((m) => m.kind), ["scare", "emoji"]);
     assert.strictEqual(gotB[1].e, "🍳");
     assert.strictEqual(gotB[0].from, a.sessionId);
     assert.strictEqual(gotA.length, 0, "never echoed to the sender");
@@ -183,5 +183,28 @@ describe("plaza room", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+// Remote players are drawn in their own Bloxity skin: the outfit key is relayed, bad keys are dropped.
+describe("plaza outfit relay", () => {
+  let colyseus: ColyseusTestServer<typeof appConfig>;
+  before(async () => (colyseus = await testServer()));
+  beforeEach(async () => {
+    __resetPlazaForTest();
+    await colyseus.cleanup();
+  });
+
+  it("relays a valid outfit key from join and from a look message, and rejects junk", async () => {
+    const room = await colyseus.createRoom<PlazaState>("plaza", {});
+    const a = await colyseus.connectTo(room, { name: "Ann", outfit: "o1" });
+    const b = await colyseus.connectTo(room, { name: "Bo", outfit: "bad key!!" });
+    await until(() => room.state.players.size === 2);
+    assert.strictEqual(room.state.players.get(a.sessionId)!.outfit, "o1");
+    assert.strictEqual(room.state.players.get(b.sessionId)!.outfit, "", "an invalid key is dropped");
+    b.send("look", { hat: "", apron: false, outfit: "abc-123" });
+    await until(() => room.state.players.get(b.sessionId)!.outfit === "abc-123");
+    b.send("look", { hat: "", apron: false, outfit: "../../etc" });
+    await until(() => room.state.players.get(b.sessionId)!.outfit === "");
   });
 });

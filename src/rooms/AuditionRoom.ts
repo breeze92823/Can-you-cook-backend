@@ -2,7 +2,7 @@ import { GAME_SLUG, awardBadges, badgesOwned, reportScore } from "../legion.js";
 import { Room, Client } from "colyseus";
 import { AuditionState, SeatState } from "./schema/AuditionState.js";
 import { MYSTERY, SEATS, STEPS, T, MIN_STEP_MS, board, categories, clamp, freshGrades, verdicts, type Grades, type Step } from "../audition.js";
-import { NAME_MAX, POSE_BOUNDS } from "../constants.js";
+import { NAME_MAX, OUTFIT_PATTERN, POSE_BOUNDS } from "../constants.js";
 import { verifyBloxityToken } from "../auth.js";
 
 const NPC_NAMES = ["Yuyuk_379", "dddaaappp", "its_aarshiya", "eccie", "riczzzzz", "fell", "Shinwaa", "Rafwww", "qRaphvv", "Chris", "Excol", "Kangker", "invFlyz", "ilovethaitea", "raindeer842", "frost_sammyyy"];
@@ -124,13 +124,15 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     return verifyBloxityToken(options?.token);
   }
 
-  onJoin(client: Client, options?: { name?: string; assist?: number; look?: string }, auth?: { userId?: string; name?: string }) {
+  onJoin(client: Client, options?: { name?: string; assist?: number; look?: string }, auth?: { userId?: string; name?: string; outfitKey?: string }) {
     auth = (client as any).auth ?? auth; // Colyseus 0.18: client.auth (the onJoin argument is deprecated)
     const s = new SeatState();
     const raw = typeof options?.name === "string" ? options.name.trim().slice(0, NAME_MAX) : "";
     const verified = typeof auth?.name === "string" ? auth.name.trim().slice(0, NAME_MAX) : "";
     s.name = verified || raw || "Chef_" + Math.floor(1000 + Math.random() * 9000);
-    s.look = typeof options?.look === "string" ? options.look.slice(0, 64) : "";
+    // `look` = the Bloxity outfit key (verified account key first, else the validated client key).
+    const outfit = auth?.outfitKey || options?.look;
+    s.look = typeof outfit === "string" && OUTFIT_PATTERN.test(outfit) ? outfit : "";
     if (this.emptyTimer) clearTimeout(this.emptyTimer);
     this.emptyTimer = null;
     this.state.seats.set(client.sessionId, s);

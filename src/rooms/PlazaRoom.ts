@@ -1,6 +1,6 @@
 import { Room, Client } from "colyseus";
 import { PlazaPlayer, PlazaState } from "./schema/PlazaState.js";
-import { NAME_MAX, POSE_BOUNDS } from "../constants.js";
+import { NAME_MAX, POSE_BOUNDS, OUTFIT_PATTERN } from "../constants.js";
 import { verifyBloxityToken, type ChefAuth } from "../auth.js";
 import { chefs, loadChef, saveChef, sanitizeChef } from "../chefsave.js";
 import { CHALLENGES, FRONT_MAX_S, FX_EMOJI, FX_KINDS, submitBest, validChallenge, type BoardRow } from "../plaza.js";
@@ -92,6 +92,7 @@ export class PlazaRoom extends Room<{ state: PlazaState }> {
       if (!p) return;
       p.hat = typeof m?.hat === "string" && ID.test(m.hat) ? m.hat : "";
       p.apron = !!m?.apron;
+      if (typeof m?.outfit === "string") p.outfit = OUTFIT_PATTERN.test(m.outfit) ? m.outfit : "";
     },
     joinLine: (client: Client) => {
       if (!this.state.players.has(client.sessionId)) return;
@@ -180,13 +181,16 @@ export class PlazaRoom extends Room<{ state: PlazaState }> {
     return verifyBloxityToken(options?.token);
   }
 
-  onJoin(client: Client, options?: { name?: string; hat?: string; apron?: boolean }) {
+  onJoin(client: Client, options?: { name?: string; hat?: string; apron?: boolean; outfit?: string }) {
     const auth = ((client as any).auth ?? {}) as ChefAuth;
     const p = new PlazaPlayer();
     const raw = typeof options?.name === "string" ? options.name.trim().slice(0, NAME_MAX) : "";
     p.name = (auth.name || "").trim().slice(0, NAME_MAX) || raw || "Chef_" + Math.floor(1000 + Math.random() * 9000);
     p.hat = typeof options?.hat === "string" && ID.test(options.hat) ? options.hat : "";
     p.apron = !!options?.apron;
+    // Bloxity skin + accessories: the verified account's own key, else the (validated) key the client sent.
+    const key = auth.outfitKey || options?.outfit;
+    p.outfit = typeof key === "string" && OUTFIT_PATTERN.test(key) ? key : "";
     this.state.players.set(client.sessionId, p);
     const s: Session = { userId: auth.userId, loaded: false, loadAsked: false, frontSince: 0, ticket: 0, fxAt: 0, chalAt: 0, saveAt: 0, reports: 0 };
     this.sessions.set(client.sessionId, s);

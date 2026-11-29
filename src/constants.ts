@@ -5,6 +5,9 @@ export const ROOM_MAX_CLIENTS = 8;
 
 // Longest accepted strings.
 export const NAME_MAX = 64;
+// Bloxity outfit key (`Legion.SDK.avatar.getOutfitKey()`): a short slug that names a public outfit glb, relayed so
+// other players can draw this player's Bloxity skin + accessories.
+export const OUTFIT_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 // Profile picture URL (Bloxity `pfp`), relayed so other players can draw it.
 export const PFP_MAX_LEN = 512;
 // Presence (presence.ts): the Bloxity avatar JSON relayed for the others to draw, the most pets
