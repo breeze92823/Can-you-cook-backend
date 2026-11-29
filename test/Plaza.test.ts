@@ -31,6 +31,14 @@ describe("plaza rules", () => {
     assert.strictEqual(sanitizeChef("nope"), null);
   });
 
+  it("keeps the replay fields (win streak, daily first run) bounded", () => {
+    const d = sanitizeChef({ winStreak: 3.4, bestStreak: -5, firstRun: "Mon Nov 30 2026" + "x".repeat(40) })!;
+    assert.strictEqual(d.winStreak, 3);
+    assert.strictEqual(d.bestStreak, 0);
+    assert.strictEqual(d.firstRun!.length, 32);
+    assert.ok(!("winStreak" in sanitizeChef({ winStreak: "lots" })!));
+  });
+
   it("keeps one best per player on a challenge board", () => {
     let rows = submitBest([], "chop10", { name: "A", value: 9, key: "a" });
     rows = submitBest(rows, "chop10", { name: "B", value: 6, key: "b" });

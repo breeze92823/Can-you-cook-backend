@@ -18,6 +18,9 @@ export interface ChefDoc {
   level?: number;
   apron?: boolean; // passed the audition: the white apron (main competition unlocked)
   failStreak?: number; // consecutive fails (comeback assist)
+  winStreak?: number; // consecutive top-half finishes (streak bonus)
+  bestStreak?: number; // longest win streak ever
+  firstRun?: string; // client date string of the last audition that got the daily first-run bonus
   pb?: Record<string, number>; // personal bests per minigame (0..1)
   prac?: { d: string; earned: number }; // practice Wins today (daily cap)
   chal?: Record<string, number>; // best mini-challenge results (see CHALLENGES)
@@ -78,6 +81,9 @@ export function sanitizeChef(raw: unknown): Partial<ChefDoc> | null {
   set("level", int(r.level, 1, 10000));
   if (typeof r.apron === "boolean") out.apron = r.apron;
   set("failStreak", int(r.failStreak, 0, 1000));
+  set("winStreak", int(r.winStreak, 0, 1e6));
+  set("bestStreak", int(r.bestStreak, 0, 1e6));
+  set("firstRun", str(r.firstRun, 32));
   set("pb", numMap(r.pb, 0, 1));
   set("chal", numMap(r.chal, 0, 1e6));
   set("chefName", str(r.chefName, 32));
