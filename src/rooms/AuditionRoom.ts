@@ -3,6 +3,7 @@ import { Room, Client } from "colyseus";
 import { AuditionState, SeatState } from "./schema/AuditionState.js";
 import { MYSTERY, SEATS, STEPS, T, MIN_STEP_MS, board, categories, clamp, freshGrades, verdicts, type Grades, type Step } from "../audition.js";
 import { NAME_MAX, POSE_BOUNDS } from "../constants.js";
+import { verifyBloxityToken } from "../auth.js";
 
 const NPC_NAMES = ["Yuyuk_379", "dddaaappp", "its_aarshiya", "eccie", "riczzzzz", "fell", "Shinwaa", "Rafwww", "qRaphvv", "Chris", "Excol", "Kangker", "invFlyz", "ilovethaitea", "raindeer842", "frost_sammyyy"];
 
@@ -36,6 +37,8 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
   state = new AuditionState();
   maxClients = SEATS;
 
+  private isPrivate = false; // a Bloxity "Play with friends" room
+  private emptyTimer: ReturnType<typeof setTimeout> | null = null;
   private runs = new Map<string, Run>();
   private userIds = new Map<string, string>(); // sessionId -> verified Bloxity account id (guests absent)
   private mystery = "";
@@ -109,32 +112,16 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
   };
 
   onCreate(options?: { private?: boolean; partyKey?: string }) {
+    this.isPrivate = !!options?.private;
     if (options?.private) void this.setPrivate(true); // Bloxity "Play with friends": never listed in Open Rooms
     this.scale = Number(process.env.AUDITION_SCALE) > 0 ? Number(process.env.AUDITION_SCALE) : 1;
     this.setPhase("holding", T.hold);
     this.clock.setInterval(() => this.tick(), 100);
   }
 
-  // Bloxity identity: a signed-in player sends the SDK token; it is verified with the Bloxity API and
-  // only the verified user is trusted (no token or a 401 = guest, who may still play). Never throws.
+  // Bloxity identity (auth.ts): only a verified token is trusted; anyone else plays as a guest.
   async onAuth(_client: Client, options?: { token?: string }) {
-    const token = typeof options?.token === "string" ? options.token : "";
-    if (!token) return { guest: true };
-    try {
-      const base = (process.env.BLOXITY_API_URL || "https://api.bloxity.io").replace(/\/$/, "");
-      const res = await fetch(`${base}/v1/auth/game-token/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ gameSlug: GAME_SLUG() }),
-        signal: AbortSignal.timeout(4000),
-      });
-      if (!res.ok) return { guest: true };
-      const body = (await res.json()) as { valid?: boolean; user?: { _id?: string; displayName?: string; username?: string } };
-      if (!body?.valid || !body.user?._id) return { guest: true };
-      return { userId: String(body.user._id), name: body.user.displayName || body.user.username || "" };
-    } catch {
-      return { guest: true };
-    }
+    return verifyBloxityToken(options?.token);
   }
 
   onJoin(client: Client, options?: { name?: string; assist?: number; look?: string }, auth?: { userId?: string; name?: string }) {
@@ -144,6 +131,8 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     const verified = typeof auth?.name === "string" ? auth.name.trim().slice(0, NAME_MAX) : "";
     s.name = verified || raw || "Chef_" + Math.floor(1000 + Math.random() * 9000);
     s.look = typeof options?.look === "string" ? options.look.slice(0, 64) : "";
+    if (this.emptyTimer) clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
     this.state.seats.set(client.sessionId, s);
     if (auth?.userId) {
       this.userIds.set(client.sessionId, auth.userId);
@@ -174,7 +163,11 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
       // Not started yet: the seat is simply freed.
       this.state.seats.delete(client.sessionId);
       this.runs.delete(client.sessionId);
-      if (this.state.seats.size === 0) this.disconnect();
+      if (this.state.seats.size === 0) {
+        // An empty private room waits ~30 s so the friends who were invited can still arrive / reconnect.
+        if (this.isPrivate) this.emptyTimer ??= setTimeout(() => void this.disconnect(), 30_000);
+        else this.disconnect();
+      }
     } else {
       // Mid-run: the dish is forfeited (scored 0, left out of the ranking) but the seat stays.
       s.connected = false;
