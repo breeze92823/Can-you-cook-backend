@@ -10,7 +10,7 @@ const url = process.argv[4] || "ws://localhost:2567";
 const log = (...a) => console.log(`[${name}]`, ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const room = await new Client(url).joinOrCreate("audition", { name });
+const room = await new Client(url).joinOrCreate("audition", { name, partyKey: "" });
 log("joined", room.sessionId);
 let scale = 1;
 let phase = "holding";

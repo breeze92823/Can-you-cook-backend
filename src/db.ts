@@ -58,6 +58,12 @@ export interface SavedPet {
 let client: MongoClient | null = null;
 let players: Collection<PlayerDoc> | null = null;
 
+// The connected database (null when Mongo is unset/unreachable): Can You Cook? keeps its own
+// collections (chefsave.ts `chefs`).
+export function getDb() {
+  return players ? client?.db() ?? null : null;
+}
+
 export async function connectDb(): Promise<void> {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
