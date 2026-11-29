@@ -3,6 +3,7 @@ import { defineServer, defineRoom, monitor, playground, WebSocketTransport } fro
 
 import { WorldRoom } from "./rooms/WorldRoom.js";
 import { AuditionRoom } from "./rooms/AuditionRoom.js";
+import { AdRewardRoom } from "./rooms/AdRewardRoom.js";
 import { MAX_PAYLOAD_BYTES } from "./constants.js";
 
 const server = defineServer({
@@ -13,7 +14,11 @@ const server = defineServer({
     // The client calls joinOrCreate("world", ...). Progress is shared across rooms via Mongo.
     world: defineRoom(WorldRoom),
     // The shared Audition lobby (Can You Cook?): up to 8 real contestants, server-owned clocks + scoring.
-    audition: defineRoom(AuditionRoom),
+    // filterBy(partyKey): a Bloxity party (own-server party play) is seated together in one room and
+    // never mixed with strangers; players without a party all share the default (undefined) key.
+    audition: defineRoom(AuditionRoom).filterBy(["partyKey"]),
+    // Throwaway room that verifies a Bloxity rewarded-ad token server-side.
+    rewards: defineRoom(AdRewardRoom),
   },
 
   express: (app) => {

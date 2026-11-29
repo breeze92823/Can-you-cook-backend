@@ -1,5 +1,7 @@
 // Keep in step with the client's src/config.js by hand.
-export const ROOM_MAX_CLIENTS = 50;
+// Players per room = the audition kitchen's seats (AuditionRoom maxClients = SEATS). Sent as `roomSize` by
+// the deploy workflow (Bloxity wants 2-100 for party play and sizes pods from it).
+export const ROOM_MAX_CLIENTS = 8;
 
 // Longest accepted strings.
 export const NAME_MAX = 64;

@@ -38,9 +38,20 @@ describe("audition rules", () => {
     assert.strictEqual(v.get("c")!.pass, false, "only the top half passes");
     assert.strictEqual(v.get("d")!.pass, false);
     assert.strictEqual(v.get("a")!.passCount, 2);
+    assert.strictEqual(v.get("c")!.closeCall, true, "first spot under the cut is a close call");
+    assert.strictEqual(v.get("d")!.closeCall, false);
+    assert.ok(v.get("c")!.payout > v.get("d")!.payout, "better placement pays more");
     // a lone real player still needs the minimum score
     assert.strictEqual(verdicts([{ id: "x", name: "X", total: 0.3 }]).get("x")!.pass, false);
     assert.strictEqual(verdicts([{ id: "x", name: "X", total: 0.6 }]).get("x")!.pass, true);
+    // ties: faster serve first, then better technique
+    const tie = verdicts([
+      { id: "slow", name: "S", total: 0.7, speed: 0.2, technique: 0.9 },
+      { id: "fast", name: "F", total: 0.7, speed: 0.6, technique: 0.5 },
+      { id: "tech", name: "T", total: 0.7, speed: 0.6, technique: 0.8 },
+      { id: "low", name: "L", total: 0.6 },
+    ]);
+    assert.deepStrictEqual(["tech", "fast", "slow", "low"].map((id) => tie.get(id)!.rank), [1, 2, 3, 4]);
     const rows = board([{ id: "a", name: "A", total: 0.4 }], ["n1", "n2", "n3"], () => 0.5);
     assert.strictEqual(rows.length, 4);
     assert.ok(rows.slice(1).every((r) => r.npc && r.score < 0.4), "NPCs score below the lowest real player");
@@ -67,14 +78,16 @@ describe("audition lobby", () => {
     assert.strictEqual(room.state.seats.size, 2);
     assert.strictEqual(room.state.phase, "holding");
 
-    // Skip Time is buyer only: one Ready does not start the group
+    // Skip Time is buyer only and never shortens the shared wait: even with everyone Ready the
+    // group waits the full holding time.
     a.send("guess", { name: "Carrot" });
     a.send("ready");
-    await sleep(80);
-    assert.strictEqual(room.state.phase, "holding", "one ready player must not start the group");
     b.send("ready");
-    await until(() => room.state.phase === "called");
-    assert.strictEqual(room.state.npcCount, 6, "8 seats - 2 real = 6 NPC contestants");
+    await sleep(80);
+    assert.strictEqual(room.state.phase, "holding", "Ready players still wait for the shared timer");
+    assert.ok([...room.state.seats.values()].every((s) => s.ready));
+    await until(() => room.state.phase === "called", 12000);
+    assert.strictEqual(room.state.npcCount, 0, "no NPC contestants");
     const stations = [...room.state.seats.values()].map((s) => s.station);
     assert.strictEqual(new Set(stations).size, 2);
     assert.ok(stations.every((s) => s >= 0 && s < 8));
@@ -103,7 +116,9 @@ describe("audition lobby", () => {
     await until(() => room.state.phase === "wait");
     a.send("waitReady");
     b.send("waitReady");
-    await until(() => log.a.some((m) => m.results) && log.b.some((m) => m.results));
+    await sleep(80);
+    assert.strictEqual(room.state.phase, "wait", "the balcony wait is never shortened");
+    await until(() => log.a.some((m) => m.results) && log.b.some((m) => m.results), 12000);
 
     const ra = log.a.find((m) => m.results).results;
     const rb = log.b.find((m) => m.results).results;
@@ -113,8 +128,7 @@ describe("audition lobby", () => {
     assert.strictEqual(ra.pass, true, "the top half passes");
     assert.strictEqual(rb.pass, false);
     assert.ok(ra.score > rb.score);
-    assert.strictEqual(ra.board.length, 8, "8 rows: 2 real + 6 NPC");
-    assert.ok(ra.board.filter((r: any) => r.npc).every((r: any) => r.score < rb.score), "NPCs rank below every real player");
+    assert.strictEqual(ra.board.length, 2, "only the 2 real players are on the board");
     assert.ok(log.a.some((m) => m.guess), "guess result is sent at the reveal");
     assert.strictEqual(log.a.find((m) => m.guess).guess.ok, log.a.find((m) => m.guess).guess.mystery === "Carrot");
     assert.ok(log.a.some((m) => m.event === "power") && log.a.some((m) => m.event === "fire"), "shared kitchen events reach everyone");
@@ -124,7 +138,7 @@ describe("audition lobby", () => {
     const room = await colyseus.createRoom<AuditionState>("audition", {});
     await colyseus.connectTo(room, { name: "Solo" });
     await until(() => room.state.phase === "called", 12000);
-    assert.strictEqual(room.state.npcCount, 7);
+    assert.strictEqual(room.state.npcCount, 0);
     assert.strictEqual(room.locked, true);
   });
 });
