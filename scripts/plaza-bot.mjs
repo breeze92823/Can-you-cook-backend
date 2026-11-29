@@ -1,7 +1,7 @@
 // Dev tool: a headless second player in the shared plaza.
 //   node scripts/plaza-bot.mjs [name] [url]
 // Joins the `plaza` room, walks to the line and queues (walking its own slot like a client), fires a
-// fun button now and then, and prints the line / calls it sees. Stdin: "kill", "emoji", "leave", "skip".
+// fun button now and then, and prints the line / calls it sees. Stdin: "emoji", "leave", "skip".
 import { Client } from "@colyseus/sdk";
 
 const name = process.argv[2] || "PlazaBo";
@@ -48,7 +48,6 @@ setInterval(() => {
 }, 250);
 process.stdin.on("data", (d) => {
   const c = String(d).trim();
-  if (c === "kill") room.send("fx", { kind: "kill" });
   if (c === "emoji") room.send("fx", { kind: "emoji", e: "🍳" });
   if (c === "leave") room.send("leaveLine");
   if (c === "skip") room.send("skipLine");
