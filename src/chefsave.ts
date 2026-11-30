@@ -25,6 +25,12 @@ export interface ChefDoc {
   prac?: { d: string; earned: number }; // practice Wins today (daily cap)
   chal?: Record<string, number>; // best mini-challenge results (see CHALLENGES)
   chefName?: string;
+  tier?: number; // highest apron on the ladder: -1 none, 0 white, 1 bronze, 2 silver, 3 gold, 4 black
+  recipes?: Record<string, boolean>; // discovered recipe ids
+  equip?: Record<string, string>; // slot (hat / knife / pan / plate / trail) -> owned shop id
+  quests?: { d: string; base: Record<string, number>; claimed: Record<string, boolean> }; // today's daily quests
+  login?: { last: string; n: number }; // 7-day login calendar: last claim (client date string) + days claimed in a row
+  lessons?: Record<string, number>; // academy stars per lesson (0..3)
   updatedAt?: Date;
 }
 
@@ -60,6 +66,17 @@ function boolMap(v: unknown): Record<string, boolean> | undefined {
   return out;
 }
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
+function idMap(v: unknown): Record<string, string> | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [k, x] of Object.entries(v)) {
+    if (n >= 16 || !ID.test(k) || typeof x !== "string" || !ID.test(x)) continue;
+    out[k] = x;
+    n++;
+  }
+  return out;
+}
 
 // Bounds a client snapshot. Unknown fields are dropped; a missing or malformed field stays unchanged.
 export function sanitizeChef(raw: unknown): Partial<ChefDoc> | null {
@@ -87,6 +104,21 @@ export function sanitizeChef(raw: unknown): Partial<ChefDoc> | null {
   set("pb", numMap(r.pb, 0, 1));
   set("chal", numMap(r.chal, 0, 1e6));
   set("chefName", str(r.chefName, 32));
+  set("tier", int(r.tier, -1, 4));
+  set("recipes", boolMap(r.recipes));
+  set("equip", idMap(r.equip));
+  set("lessons", numMap(r.lessons, 0, 3));
+  const q = r.quests as Record<string, unknown> | undefined;
+  if (q && typeof q === "object" && !Array.isArray(q)) {
+    const d = str(q.d, 32);
+    if (d !== undefined) out.quests = { d, base: numMap(q.base, 0, 1e9) ?? {}, claimed: boolMap(q.claimed) ?? {} };
+  }
+  const lg = r.login as Record<string, unknown> | undefined;
+  if (lg && typeof lg === "object" && !Array.isArray(lg)) {
+    const last = str(lg.last, 32);
+    const n = int(lg.n, 0, 1e6);
+    if (last !== undefined && n !== undefined) out.login = { last, n };
+  }
   const p = r.prac as Record<string, unknown> | undefined;
   if (p && typeof p === "object") {
     const d = str(p.d, 32);
@@ -95,6 +127,8 @@ export function sanitizeChef(raw: unknown): Partial<ChefDoc> | null {
   }
   // the equipped hat must be owned
   if (out.hat && out.owned && !out.owned[out.hat]) out.hat = null;
+  // equipped items must be owned too
+  if (out.equip && out.owned) for (const [slot, id] of Object.entries(out.equip)) if (!out.owned[id]) delete out.equip[slot];
   return out;
 }
 

@@ -12,6 +12,7 @@ export const PlazaPlayer = schema(
     away: t.boolean().default(false), // in the holding room / kitchen (not drawn in the plaza)
     hat: t.string().default(""), // equipped hat id ("" = none)
     apron: t.boolean().default(false), // wears the white apron
+    tier: t.int8().default(0), // apron ladder tier (0 white .. 4 black), drawn as the apron colour
     outfit: t.string().default(""), // Bloxity outfit key ("" = draw the default chef)
   },
   "PlazaPlayer",

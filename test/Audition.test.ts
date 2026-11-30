@@ -6,7 +6,8 @@ process.env.AUDITION_SCALE = "0.02";
 
 import type appConfig from "../src/app.config.js";
 import { AuditionState } from "../src/rooms/schema/AuditionState.js";
-import { board, categories, freshGrades, verdicts } from "../src/audition.js";
+import { board, categories, freshGrades, passMinFor, verdicts } from "../src/audition.js";
+import { cleanDish, dishBonus, pickEvents } from "../src/dish.js";
 import { sleep } from "./fakePlayers.js";
 import { testServer } from "./server.js";
 
@@ -56,6 +57,38 @@ describe("audition rules", () => {
     assert.strictEqual(rows.length, 4);
     assert.ok(rows.slice(1).every((r) => r.npc && r.score < 0.4), "NPCs score below the lowest real player");
   });
+
+  it("scores recipes, cook-method fit, the Judge's Twist and a missing mystery ingredient", () => {
+    const d = dishBonus(["Salmon", "Lemon", "Herbs", "Rice"], "pan", "Salmon", "fruit");
+    assert.strictEqual(d.recipe, "citrus_salmon");
+    assert.strictEqual(d.recipeBonus, 0.08);
+    assert.ok(d.fit > 0, "pan suits salmon");
+    assert.strictEqual(d.twistOk, true);
+    assert.strictEqual(dishBonus(["Salmon", "Lemon", "Herbs"], "oven", "Salmon", "").recipeBonus, 0.04, "wrong method = half the recipe bonus");
+    assert.ok(dishBonus(["Chicken"], "raw", "Chicken", "").fit < -0.1, "raw chicken is a disaster");
+    assert.strictEqual(dishBonus(["Wagyu"], "oven", "Wagyu", "veg").twistOk, false);
+    const q = { chop: 0.8, cook: 0.8, season: 0.8, plate: 0.8 };
+    const plain = categories(q, 0.5, 0);
+    const extra = categories(q, 0.5, 0, { fit: 0.08, bonus: 0.1, recipe: "x" });
+    assert.ok(extra.total > plain.total && extra.mystery > plain.mystery);
+    assert.strictEqual(categories(q, 0.5, 0, { fit: 0, bonus: 0, noMystery: true }).total, 0);
+    const clean = cleanDish({ items: ["Salmon", "Salmon", "Bogus", 4, "Lemon", "A", "B", "C", "Rice", "Corn", "Oats", "Egg"], method: "nuke" })!;
+    assert.deepStrictEqual(clean.items, ["Salmon", "Lemon", "Rice", "Corn", "Oats", "Egg"]);
+    assert.strictEqual(clean.method, "raw");
+    const ev = pickEvents();
+    assert.strictEqual(ev.length, 2);
+    assert.notStrictEqual(ev[0].kind, ev[1].kind);
+    assert.ok(ev[0].at < ev[1].at);
+  });
+
+  it("needs a higher score to pass at a higher apron tier", () => {
+    assert.strictEqual(passMinFor(0), 0.5);
+    assert.strictEqual(passMinFor(4), 0.7);
+    assert.strictEqual(passMinFor(99), 0.7);
+    const v = verdicts([{ id: "x", name: "X", total: 0.62, passMin: passMinFor(3) }]);
+    assert.strictEqual(v.get("x")!.pass, false, "gold apron needs 65%");
+    assert.strictEqual(verdicts([{ id: "x", name: "X", total: 0.62, passMin: passMinFor(1) }]).get("x")!.pass, true);
+  });
 });
 
 describe("audition lobby", () => {
@@ -64,7 +97,7 @@ describe("audition lobby", () => {
   beforeEach(async () => await colyseus.cleanup());
 
   it("runs a shared 2-player audition: ready -> kitchen -> cook -> verdict", async () => {
-    const room = await colyseus.createRoom<AuditionState>("audition", {});
+    const room = await colyseus.createRoom<AuditionState>("audition", { events: ["power", "fire"] });
     const a = await colyseus.connectTo(room, { name: "Ann" });
     const b = await colyseus.connectTo(room, { name: "Bo", assist: 3 });
     const log: Record<string, any[]> = { a: [], b: [] };
