@@ -1,7 +1,8 @@
 import { GAME_SLUG, awardBadges, badgesOwned, reportScore } from "../legion.js";
 import { Room, Client } from "colyseus";
 import { AuditionState, SeatState } from "./schema/AuditionState.js";
-import { MYSTERY, SEATS, STEPS, T, MIN_STEP_MS, board, categories, clamp, freshGrades, verdicts, type Grades, type Step } from "../audition.js";
+import { MYSTERY, SEATS, STEPS, T, MIN_STEP_MS, board, categories, clamp, freshGrades, passMinFor, verdicts, type Grades, type Step } from "../audition.js";
+import { EVENT_POOL, RUSH_BONUS, RUSH_WINDOW, TWISTS, cleanDish, dishBonus, pickEvents, type EventKind, type Method } from "../dish.js";
 import { NAME_MAX, OUTFIT_PATTERN, POSE_BOUNDS } from "../constants.js";
 import { verifyBloxityToken } from "../auth.js";
 
@@ -21,6 +22,8 @@ interface Run {
   waitReady: boolean;
   total: number;
   cats?: unknown;
+  tier: number; // apron tier this run is for (0 = white ... 4 = black)
+  dish: { items: string[]; method: Method } | null; // basket + cook method (null = an old client never sent one)
 }
 
 /**
@@ -47,6 +50,9 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
   private powerSent = false;
   private fireSent = false;
   private resultsSent = false;
+  private twist = ""; // Judge's Twist: a pantry category the dish should include ("" = none)
+  private events: { kind: EventKind; at: number; sent?: boolean; sentAt?: number }[] = [];
+  private forcedEvents: EventKind[] | null = null; // tests only (AUDITION_SCALE < 1)
 
   private ms = (sec: number) => Math.round(sec * 1000 * this.scale);
 
@@ -97,6 +103,14 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     },
     // The dish is plated and handed over (also forced at the player's own deadline).
     serve: (client: Client) => this.serveSeat(client.sessionId),
+    // The basket + cook method: { items, method }. Accepted while cooking until served (the last one counts).
+    dish: (client: Client, msg: unknown) => {
+      const r = this.runs.get(client.sessionId);
+      const s = this.state.seats.get(client.sessionId);
+      if (!r || !s || this.state.phase !== "cook" || s.served) return;
+      const d = cleanDish(msg);
+      if (d) r.dish = d;
+    },
     // The grease fire was put out.
     fireOut: (client: Client) => {
       const r = this.runs.get(client.sessionId);
@@ -111,10 +125,15 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     },
   };
 
-  onCreate(options?: { private?: boolean; partyKey?: string }) {
+  onCreate(options?: { private?: boolean; partyKey?: string; events?: unknown }) {
     this.isPrivate = !!options?.private;
     if (options?.private) void this.setPrivate(true); // Bloxity "Play with friends": never listed in Open Rooms
     this.scale = Number(process.env.AUDITION_SCALE) > 0 ? Number(process.env.AUDITION_SCALE) : 1;
+    // Tests may pin the two kitchen events (never in production, where the clock is unscaled).
+    if (this.scale < 1 && Array.isArray(options?.events)) {
+      const ev = options!.events.filter((k): k is EventKind => EVENT_POOL.includes(k as EventKind)).slice(0, 2);
+      if (ev.length === 2) this.forcedEvents = ev;
+    }
     this.setPhase("holding", T.hold);
     this.clock.setInterval(() => this.tick(), 100);
   }
@@ -124,7 +143,7 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     return verifyBloxityToken(options?.token);
   }
 
-  onJoin(client: Client, options?: { name?: string; assist?: number; look?: string }, auth?: { userId?: string; name?: string; outfitKey?: string }) {
+  onJoin(client: Client, options?: { name?: string; assist?: number; look?: string; tier?: number }, auth?: { userId?: string; name?: string; outfitKey?: string }) {
     auth = (client as any).auth ?? auth; // Colyseus 0.18: client.auth (the onJoin argument is deprecated)
     const s = new SeatState();
     const raw = typeof options?.name === "string" ? options.name.trim().slice(0, NAME_MAX) : "";
@@ -141,7 +160,8 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
       void badgesOwned([auth.userId]); // counts the player toward badge rarity
     }
     const assist = Number.isInteger(options?.assist) ? clamp(options!.assist as number, 0, 3) : 0;
-    this.runs.set(client.sessionId, { guess: "", assist, grades: freshGrades(), stepAt: [], cookStart: 0, cookEnd: 0, serveAt: 0, fireOutAt: 0, waitReady: false, total: 0 });
+    const tier = Number.isInteger(options?.tier) ? clamp(options!.tier as number, 0, 4) : 0;
+    this.runs.set(client.sessionId, { guess: "", assist, grades: freshGrades(), stepAt: [], cookStart: 0, cookEnd: 0, serveAt: 0, fireOutAt: 0, waitReady: false, total: 0, tier, dish: null });
     client.send("phase", this.phaseMsg());
   }
 
@@ -185,12 +205,15 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     this.state.startedAt = Date.now();
     this.state.endsAt = Date.now() + this.ms(seconds);
     const extra: Record<string, unknown> = {};
-    if (phase === "reveal") extra.mystery = this.mystery;
+    if (phase === "reveal") {
+      extra.mystery = this.mystery;
+      extra.twist = this.twist;
+    }
     this.broadcast("phase", { ...this.phaseMsg(), ...extra });
   }
 
   private phaseMsg() {
-    return { phase: this.state.phase, endsAt: this.state.endsAt, startedAt: this.state.startedAt, now: Date.now(), scale: this.scale, npcNames: this.state.npcNames, ...(["reveal", "pantry", "cook"].includes(this.state.phase) ? { mystery: this.mystery } : {}) };
+    return { phase: this.state.phase, endsAt: this.state.endsAt, startedAt: this.state.startedAt, now: Date.now(), scale: this.scale, npcNames: this.state.npcNames, ...(["reveal", "pantry", "cook"].includes(this.state.phase) ? { mystery: this.mystery, twist: this.twist } : {}) };
   }
 
   private connectedSeats() {
@@ -206,6 +229,9 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
     this.state.npcCount = 0; // no NPC rivals: only real players cook
     this.state.npcNames = "";
     this.mystery = MYSTERY[Math.floor(Math.random() * MYSTERY.length)];
+    this.twist = Math.random() < 0.5 ? TWISTS[Math.floor(Math.random() * TWISTS.length)] : "";
+    this.events = pickEvents();
+    if (this.forcedEvents) this.forcedEvents.forEach((k, i) => (this.events[i].kind = k));
     this.setPhase("called", T.called);
   }
 
@@ -222,16 +248,23 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
   private startJudging() {
     if (this.state.phase === "judging" || this.resultsSent) return;
     this.resultsSent = true;
-    const real: { id: string; name: string; total: number; speed: number; technique: number }[] = [];
+    const real: { id: string; name: string; total: number; speed: number; technique: number; passMin: number }[] = [];
     for (const [id, s] of this.state.seats.entries()) {
       const r = this.runs.get(id)!;
       if (!s.connected) continue; // forfeited
       const span = Math.max(1, r.cookEnd - r.cookStart);
       const timeFrac = s.served ? clamp(1 - (r.serveAt - r.cookStart) / span) : 0;
       const fireScorched = this.fireSent && (!r.fireOutAt || r.fireOutAt - this.fireAt > this.ms(T.firePenaltyAfter));
-      const cats = categories(r.grades, timeFrac, fireScorched ? 0.1 : 0);
+      const rush = this.events.find((e) => e.kind === "rush" && e.sentAt);
+      const rushOk = !!rush && s.served && r.serveAt >= rush.sentAt! && r.serveAt - rush.sentAt! <= this.ms(RUSH_WINDOW);
+      let extras;
+      if (r.dish) {
+        const d = dishBonus(r.dish.items, r.dish.method, this.mystery, this.twist);
+        extras = { fit: d.fit, bonus: d.diversity + d.recipeBonus + d.twistBonus + (rushOk ? RUSH_BONUS : 0), recipe: d.recipe, recipeBonus: d.recipeBonus, twistOk: d.twistOk, rush: rushOk, noMystery: !r.dish.items.includes(this.mystery) };
+      } else if (rushOk) extras = { fit: 0, bonus: RUSH_BONUS, rush: true };
+      const cats = categories(r.grades, timeFrac, fireScorched ? 0.1 : 0, extras);
       r.total = cats.total;
-      real.push({ id, name: s.name, total: cats.total, speed: timeFrac, technique: cats.technique });
+      real.push({ id, name: s.name, total: cats.total, speed: timeFrac, technique: cats.technique, passMin: passMinFor(r.tier) });
       r.cats = cats;
     }
     const v = verdicts(real);
@@ -294,14 +327,16 @@ export class AuditionRoom extends Room<{ state: AuditionState }> {
         break;
       case "cook": {
         const start = [...this.runs.values()][0]?.cookStart ?? now;
-        if (!this.powerSent && now - start >= this.ms(T.powerAt)) {
-          this.powerSent = true;
-          this.broadcast("event", { kind: "power", now });
-        }
-        if (!this.fireSent && now - start >= this.ms(T.fireAt)) {
-          this.fireSent = true;
-          this.fireAt = now;
-          this.broadcast("event", { kind: "fire", now });
+        for (const ev of this.events) {
+          if (ev.sent || now - start < this.ms(ev.at)) continue;
+          ev.sent = true;
+          ev.sentAt = now;
+          if (ev.kind === "power") this.powerSent = true;
+          if (ev.kind === "fire") {
+            this.fireSent = true;
+            this.fireAt = now;
+          }
+          this.broadcast("event", { kind: ev.kind, now });
         }
         for (const [id, r] of this.runs) if (now >= r.cookEnd) this.serveSeat(id); // own deadline
         if (now >= st.endsAt) for (const id of this.runs.keys()) this.serveSeat(id);

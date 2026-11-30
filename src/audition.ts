@@ -15,14 +15,20 @@ export const T = {
   cook: 180, // cooking
   assist: 10, // extra cook seconds per comeback-assist level (max 3)
   handsUp: 3,
-  wait: 120, // balcony wait before judging
-  judging: 16, // judges taste (the client plays this out)
+  wait: 60, // balcony wait before judging (Veggie Catch on the balcony)
+  judging: 24, // judges taste (the client plays this out: three judge close-ups + the verdict drumroll)
   firePenaltyAfter: 16, // seconds a grease fire may burn before it scorches the dish
-  powerAt: 45, // power cut, seconds into the cook
-  fireAt: 100, // grease fire, seconds into the cook
+  powerAt: 45, // (legacy fixed times; the room now picks two events from dish.ts pickEvents)
+  fireAt: 100,
 };
 
-export const MYSTERY = ["Mushroom", "Lobster", "Salmon", "Wagyu", "Rice", "Carrot", "Lemon", "Honey"];
+// The apron ladder: each run is at the player's next tier (client-sent, clamped). A higher tier
+// needs a higher score to pass (the client also narrows the green zones). Keep in step with the
+// client's src/hub/content.js TIERS.
+export const TIER_PASS = [0.5, 0.55, 0.6, 0.65, 0.7];
+export const passMinFor = (tier: number) => TIER_PASS[Math.max(0, Math.min(TIER_PASS.length - 1, Math.round(tier) || 0))];
+
+export const MYSTERY = ["Mushroom", "Lobster", "Salmon", "Wagyu", "Rice", "Carrot", "Lemon", "Honey", "Shrimp", "Octopus", "Chocolate", "Truffle", "Coconut", "Durian"];
 
 export const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
@@ -34,15 +40,33 @@ export interface Cats {
   technique: number;
   presentation: number;
   total: number;
+  recipe?: string;
+  recipeBonus?: number;
+  fit?: number;
+  twistOk?: boolean;
+  rush?: boolean;
+}
+
+// What the basket / method / events add on top of the four grades (see dish.ts).
+export interface Extras {
+  fit: number; // cook-method fit for the mystery ingredient (lifts / lowers the mystery category)
+  bonus: number; // recipe + diversity + twist + rush, added to the total
+  recipe?: string;
+  recipeBonus?: number;
+  twistOk?: boolean;
+  rush?: boolean;
+  noMystery?: boolean; // the dish left out the mystery ingredient: it fails
 }
 
 // Three judged categories: mystery ingredient, technique, presentation + speed.
-export function categories(q: Grades, timeFrac: number, penalty: number): Cats {
-  const mystery = clamp((q.cook + q.plate) / 2);
+export function categories(q: Grades, timeFrac: number, penalty: number, x?: Extras): Cats {
+  const mystery = clamp((q.cook + q.plate) / 2 + (x?.fit ?? 0));
   const technique = clamp((q.chop + q.cook + q.season + q.plate) / 4);
   const presentation = clamp(q.plate * 0.65 + clamp(timeFrac) * 0.35);
-  const total = clamp(mystery * 0.3 + technique * 0.45 + presentation * 0.25 - penalty);
-  return { mystery, technique, presentation, total };
+  const total = clamp(mystery * 0.3 + technique * 0.45 + presentation * 0.25 + (x?.bonus ?? 0) - penalty);
+  const info = x ? { recipe: x.recipe ?? "", recipeBonus: x.recipeBonus ?? 0, fit: x.fit, twistOk: !!x.twistOk, rush: !!x.rush } : {};
+  if (x?.noMystery) return { mystery: 0, technique, presentation, total: 0, ...info };
+  return { mystery, technique, presentation, total, ...info };
 }
 
 export interface Entry {
@@ -51,6 +75,7 @@ export interface Entry {
   total: number;
   speed?: number; // tie-break 1: share of the cook clock left when served (0..1)
   technique?: number; // tie-break 2: the technique category
+  passMin?: number; // the score this player's apron tier needs (default PASS_MIN)
 }
 
 export interface Verdict {
@@ -71,7 +96,7 @@ export function verdicts(real: Entry[]): Map<string, Verdict> {
   const passCount = Math.ceil(sorted.length / 2);
   const out = new Map<string, Verdict>();
   sorted.forEach((e, i) => {
-    const pass = i < passCount && e.total >= PASS_MIN;
+    const pass = i < passCount && e.total >= (e.passMin ?? PASS_MIN);
     // "Close call!": the first spot under the cut (5th of 8).
     const closeCall = !pass && i === passCount;
     // Placement payout: a better placement pays more (10 Wins per chef beaten), on top of the score pay.

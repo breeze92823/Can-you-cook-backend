@@ -26,6 +26,13 @@ describe("plaza rules", () => {
     assert.strictEqual(d.level, 1);
     assert.strictEqual(d.pb!.chop, 1);
     assert.strictEqual(d.apron, true);
+    const e = sanitizeChef({ owned: { knife_steel: true }, tier: 9, recipes: { risotto: true, "x y": true }, equip: { knife: "knife_steel", pan: "pan_copper", "bad slot": "x" }, lessons: { chop1: 3, pan2: 7 }, quests: { d: "Mon", base: { auditions: 2 }, claimed: { q_pass: true } }, login: { last: "Mon", n: 3 } })!;
+    assert.strictEqual(e.tier, 4);
+    assert.deepStrictEqual(e.recipes, { risotto: true });
+    assert.deepStrictEqual(e.equip, { knife: "knife_steel" }, "equipped items must be owned");
+    assert.deepStrictEqual(e.lessons, { chop1: 3, pan2: 3 });
+    assert.deepStrictEqual(e.quests, { d: "Mon", base: { auditions: 2 }, claimed: { q_pass: true } });
+    assert.deepStrictEqual(e.login, { last: "Mon", n: 3 });
     assert.ok(!("hack" in d));
     assert.deepStrictEqual(d.prac, { d: "today", earned: 4 });
     assert.strictEqual(sanitizeChef("nope"), null);

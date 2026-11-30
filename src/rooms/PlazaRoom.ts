@@ -53,7 +53,7 @@ interface Session {
  * client walks its own avatar. Also the save channel for Can You Cook? progress (signed-in players)
  * and the mini-challenge leaderboards.
  *
- * Client -> server: load (once, after the handlers are on), pose, away { away }, look { hat, apron }, joinLine, leaveLine, skipLine (bought
+ * Client -> server: load (once, after the handlers are on), pose, away { away }, look { hat, apron, tier }, joinLine, leaveLine, skipLine (bought
  * on the client with Wins), atDesk (the front of the line reached the booth), registered (done: the
  * line moves), fx { kind, e? }, report { id, reason }, challenge { id, value }, saveProgress.
  * Server -> client: progress (saved doc) | noProgress | serverError, ticket { no }, calling { no, name },
@@ -92,6 +92,7 @@ export class PlazaRoom extends Room<{ state: PlazaState }> {
       if (!p) return;
       p.hat = typeof m?.hat === "string" && ID.test(m.hat) ? m.hat : "";
       p.apron = !!m?.apron;
+      p.tier = Number.isInteger(m?.tier) ? Math.max(0, Math.min(4, m.tier)) : 0;
       if (typeof m?.outfit === "string") p.outfit = OUTFIT_PATTERN.test(m.outfit) ? m.outfit : "";
     },
     joinLine: (client: Client) => {
@@ -181,13 +182,14 @@ export class PlazaRoom extends Room<{ state: PlazaState }> {
     return verifyBloxityToken(options?.token);
   }
 
-  onJoin(client: Client, options?: { name?: string; hat?: string; apron?: boolean; outfit?: string }) {
+  onJoin(client: Client, options?: { name?: string; hat?: string; apron?: boolean; tier?: number; outfit?: string }) {
     const auth = ((client as any).auth ?? {}) as ChefAuth;
     const p = new PlazaPlayer();
     const raw = typeof options?.name === "string" ? options.name.trim().slice(0, NAME_MAX) : "";
     p.name = (auth.name || "").trim().slice(0, NAME_MAX) || raw || "Chef_" + Math.floor(1000 + Math.random() * 9000);
     p.hat = typeof options?.hat === "string" && ID.test(options.hat) ? options.hat : "";
     p.apron = !!options?.apron;
+    p.tier = Number.isInteger(options?.tier) ? Math.max(0, Math.min(4, options!.tier as number)) : 0;
     // Bloxity skin + accessories: the verified account's own key, else the (validated) key the client sent.
     const key = auth.outfitKey || options?.outfit;
     p.outfit = typeof key === "string" && OUTFIT_PATTERN.test(key) ? key : "";
